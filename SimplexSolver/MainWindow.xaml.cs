@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Data;
+using System.Linq;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
@@ -532,7 +533,7 @@ namespace SimplexSolver
 
         #endregion
 
-        #region Выгрузка в Excel
+        #region Работа с Excel (Выгрузка и Загрузка)
 
         private void ExportToExcel_Click(object sender, RoutedEventArgs e)
         {
@@ -591,6 +592,95 @@ namespace SimplexSolver
             catch (Exception ex)
             {
                 MessageBox.Show($"Ошибка при выгрузке: {ex.Message}", "Ошибка",
+                    MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private void ImportFromExcel_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                var openDialog = new Microsoft.Win32.OpenFileDialog
+                {
+                    Filter = "Excel files (*.xlsx)|*.xlsx",
+                    Title = "Выберите файл с данными ЗЛП"
+                };
+
+                if (openDialog.ShowDialog() != true)
+                    return;
+
+                using (var workbook = new XLWorkbook(openDialog.FileName))
+                {
+                    var sheet = workbook.Worksheets.FirstOrDefault();
+                    if (sheet == null)
+                    {
+                        MessageBox.Show("В файле нет листов.", "Ошибка",
+                            MessageBoxButton.OK, MessageBoxImage.Error);
+                        return;
+                    }
+
+                    int lastRow = sheet.LastRowUsed()?.RowNumber() ?? 0;
+                    int lastCol = sheet.LastColumnUsed()?.ColumnNumber() ?? 0;
+
+                    if (lastRow < 2 || lastCol < 4)
+                    {
+                        MessageBox.Show("Файл не соответствует формату (минимум 2 строки и 4 столбца).",
+                            "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
+                        return;
+                    }
+
+                    // Кол-во переменных = всего столбцов - 3 (Тип, Знак, Ресурсы)
+                    int numVars = lastCol - 3;
+                    if (numVars < 1)
+                    {
+                        MessageBox.Show("Не найдено ни одной переменной.", "Ошибка",
+                            MessageBoxButton.OK, MessageBoxImage.Error);
+                        return;
+                    }
+
+                    // Пересоздаём DataTable
+                    dt = new DataTable();
+                    dt.Columns.Add("Тип строки", typeof(string));
+                    for (int i = 1; i <= numVars; i++)
+                        dt.Columns.Add($"x{i}", typeof(string));
+                    dt.Columns.Add("Знак", typeof(string));
+                    dt.Columns.Add("Ресурсы", typeof(string));
+
+                    // Читаем строки данных (со строки 2)
+                    for (int r = 2; r <= lastRow; r++)
+                    {
+                        DataRow dr = dt.NewRow();
+                        dr["Тип строки"] = sheet.Cell(r, 1).GetString();
+
+                        for (int c = 2; c <= numVars + 1; c++)
+                            dr[$"x{c - 1}"] = sheet.Cell(r, c).GetString();
+
+                        dr["Знак"] = sheet.Cell(r, numVars + 2).GetString();
+                        dr["Ресурсы"] = sheet.Cell(r, numVars + 3).GetString();
+
+                        dt.Rows.Add(dr);
+                    }
+
+                    // Проверка, что последняя строка — целевая функция
+                    if (dt.Rows.Count > 0 &&
+                        !dt.Rows[dt.Rows.Count - 1]["Тип строки"].ToString()
+                            .ToLower().Contains("целев"))
+                    {
+                        DataRow cfRow = dt.NewRow();
+                        cfRow["Тип строки"] = "Целевая функция";
+                        for (int i = 1; i < dt.Columns.Count; i++)
+                            cfRow[i] = "0";
+                        dt.Rows.Add(cfRow);
+                    }
+
+                    BindGrid();
+                    OutputText.AppendText($"✅ Данные загружены из файла: {openDialog.FileName}\n");
+                    OutputText.AppendText($"Переменных: {numVars}, строк: {dt.Rows.Count}\n");
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Ошибка при загрузке: {ex.Message}", "Ошибка",
                     MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
